@@ -15,6 +15,11 @@ class FedAvg:
     the states of the model of each client are then weighted-averaged and returned
     to each client for further training.
 
+    Only ``model.parameters()`` are aggregated and exchanged: buffers such as
+    BatchNorm running statistics stay local to each client, so clients may hold
+    different models. See docs/strategies.rst for how the benchmark evaluates
+    each client.
+
     References
     ----------
     - https://arxiv.org/abs/1602.05629
@@ -178,11 +183,13 @@ class FedAvg:
             None for _ in range(len(local_updates[0]["updates"]))
         ]
         for idx_weight in range(len(local_updates[0]["updates"])):
-            aggregated_delta_weights[idx_weight] = sum([
-                local_updates[idx_client]["updates"][idx_weight]
-                * local_updates[idx_client]["n_samples"]
-                for idx_client in range(self.num_clients)
-            ])
+            aggregated_delta_weights[idx_weight] = sum(
+                [
+                    local_updates[idx_client]["updates"][idx_weight]
+                    * local_updates[idx_client]["n_samples"]
+                    for idx_client in range(self.num_clients)
+                ]
+            )
             aggregated_delta_weights[idx_weight] /= float(self.total_number_of_samples)
 
         # Update models

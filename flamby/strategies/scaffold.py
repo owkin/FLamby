@@ -21,6 +21,10 @@ class Scaffold(FedAvg):
     The current implementation assumes that SGD is the local optimizer, and that all
     clients participate every round.
 
+    Only ``model.parameters()`` are aggregated and exchanged: buffers such as
+    BatchNorm running statistics stay local to each client. See
+    docs/strategies.rst for the evaluation implications.
+
     References
     ----------
     https://arxiv.org/abs/1910.06378

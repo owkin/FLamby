@@ -206,8 +206,7 @@ def init_data_loaders(
                     num_workers=num_workers,
                     collate_fn=collate_fn,
                 )
-                if len(center_dataset := dataset(center=i, train=True, pooled=False))
-                > 0
+                if len(center_dataset := dataset(center=i, train=True, pooled=False)) > 0
                 else None
             )
             for i in range(num_clients)
@@ -288,7 +287,7 @@ def get_logfile_name_from_strategy(dataset_name, sname, num_updates, args):
 
 
 def evaluate_model_on_local_and_pooled_tests(
-    m, local_dls, pooled_dl, metric, evaluate_func, return_pred=False
+    m, local_dls, pooled_dl, metric, evaluate_func, return_pred=False, local_models=None
 ):
     """Evaluate the model on a list of dataloaders and on one dataloader using
     the evaluate function given.
@@ -296,7 +295,9 @@ def evaluate_model_on_local_and_pooled_tests(
     Parameters
     ----------
     m : torch.nn.Module
-        The model to evaluate.
+        The model to evaluate. It is always the model used for the pooled test
+        set. It is also the model used for every local test set when
+        ``local_models`` is None.
     local_dls : list[torch.utils.data.DataLoader]
         The list of dataloader used for tests.
     pooled_dl : torch.utils.data.DataLoader
@@ -307,6 +308,14 @@ def evaluate_model_on_local_and_pooled_tests(
         The function used to evaluate
     return_pred: bool
         Whether or not to return pred.
+    local_models : list[torch.nn.Module], optional
+        If given, the model of each client, evaluated only on the local
+        dataloader of the same index. This matters for strategies which keep
+        client-specific state, such as BatchNorm running statistics, since the
+        model returned for client 0 is not necessarily the right model for the
+        other clients. ``m`` is still used for the pooled test set.
+        Defaults to None, which evaluates ``m`` on every local dataloader and
+        keeps the historical behavior.
 
     Returns
     -------
@@ -314,22 +323,53 @@ def evaluate_model_on_local_and_pooled_tests(
         Two performances dicts.
     """
 
-    perf_dict = evaluate_func(m, local_dls, metric, return_pred=return_pred)
+    if local_models is None:
+        local_results = evaluate_func(m, local_dls, metric, return_pred=return_pred)
+        if return_pred:
+            perf_dict, y_true_dict, y_pred_dict = local_results
+        else:
+            perf_dict = local_results
+            y_true_dict, y_pred_dict = None, None
+    else:
+        if len(local_models) != len(local_dls):
+            raise ValueError(
+                "local_models and local_dls must have the same length, got"
+                f" {len(local_models)} models for {len(local_dls)} dataloaders."
+            )
+        perf_dict = {}
+        y_true_dict = {} if return_pred else None
+        y_pred_dict = {} if return_pred else None
+        for i, (local_model, local_dl) in enumerate(zip(local_models, local_dls)):
+            local_result = evaluate_func(
+                local_model, [local_dl], metric, return_pred=return_pred
+            )
+            if return_pred:
+                local_perf, local_y_true, local_y_pred = local_result
+            else:
+                local_perf = local_result
+                local_y_true, local_y_pred = None, None
+            # A single dataloader is always keyed client_test_0: remap it to
+            # the index of the client it actually belongs to.
+            key = f"client_test_{i}"
+            perf_dict[key] = local_perf["client_test_0"]
+            if local_y_true is not None:
+                y_true_dict[key] = local_y_true["client_test_0"]
+            if local_y_pred is not None:
+                y_pred_dict[key] = local_y_pred["client_test_0"]
+        # Segmentation evaluation wrappers return None instead of predictions:
+        # keep that contract rather than returning empty dicts.
+        if return_pred and not y_true_dict:
+            y_true_dict, y_pred_dict = None, None
+
     pooled_perf_dict = evaluate_func(m, [pooled_dl], metric, return_pred=return_pred)
 
     # Very ugly tuple unpacking in case we return the predictions as well
     # in thee future the evaluation function should return a dict but there is
     # a lot of refactoring needed
     if return_pred:
-        perf_dict, y_true_dict, y_pred_dict = perf_dict
         pooled_perf_dict, y_true_pooled_dict, y_pred_pooled_dict = pooled_perf_dict
     else:
-        y_true_dict, y_pred_dict, y_true_pooled_dict, y_pred_pooled_dict = (
-            None,
-            None,
-            None,
-            None,
-        )
+        y_true_pooled_dict, y_pred_pooled_dict = None, None
 
     print("Per-center performance:")
     print(perf_dict)
@@ -579,9 +619,7 @@ def ensemble_perf_from_predictions(
     return ensemble_perf
 
 
-def set_dataset_specific_config(
-    dataset_name, compute_ensemble_perf=False, use_gpu=True
-):
+def set_dataset_specific_config(dataset_name, compute_ensemble_perf=False, use_gpu=True):
     """_summary_
 
     Parameters
