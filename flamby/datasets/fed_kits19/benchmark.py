@@ -3,7 +3,6 @@ import copy
 import os
 import time
 
-import numpy as np
 import torch
 from torch.optim import lr_scheduler
 
@@ -54,7 +53,8 @@ def train_model(
         print("Epoch {}/{}".format(epoch, num_epochs - 1))
         print("-" * 10)
 
-        dice_list = []
+        dice_sum = 0.0
+        n_cases = 0
         running_loss = 0.0
         dice_score = 0.0
         # Each epoch has a training and validation phase
@@ -85,13 +85,16 @@ def train_model(
                         preds_softmax = softmax_helper(outputs)
                         preds = preds_softmax.argmax(1)
                         dice_score = metric(preds.cpu(), labels.cpu())
-                        dice_list.append(dice_score)
+                        # metric averages the cases of the batch: weight it back
+                        # by the number of cases to obtain a per-case mean.
+                        dice_sum += float(dice_score) * preds.shape[0]
+                        n_cases += preds.shape[0]
 
             # if phase == "train":
             #     scheduler.step(epoch)
 
         epoch_loss = running_loss / dataset_sizes[phase]
-        epoch_acc = np.mean(dice_list)  # average dice
+        epoch_acc = dice_sum / n_cases if n_cases else float("nan")
 
         if epoch_acc > best_acc:
             best_acc = epoch_acc

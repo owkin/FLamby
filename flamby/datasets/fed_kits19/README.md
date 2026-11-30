@@ -114,6 +114,17 @@ X, y = iter(dl(center0, batch_size=16, shuffle=True, num_workers=0)).next()
 ```
 More informations on how to train model and handle flamby datasets in general are available in the [Getting Started section](../../../Quickstart.md)
 
+## Evaluation protocol
+
+Evaluation Dice is computed on fixed patches: for test cases the crop is derived
+deterministically from the case file name, so a case always yields the same patch
+regardless of evaluation order or global RNG state (training patches stay random).
+Each case is scored separately with the mean of the tumor+kidney Dice and the
+tumor Dice, and case scores are averaged over the dataset. These scores remain
+patch-based and are not whole-volume Dice values. Because the scoring and patch
+sampling were corrected, earlier FLamby results need to be recomputed before they
+can be compared with new ones.
+
 ## Pooled Experiment
 To run a pooled strategy with GPUs, run the following command in the 'flamby/datasets/fed_kits19' directory,
 ```bash
