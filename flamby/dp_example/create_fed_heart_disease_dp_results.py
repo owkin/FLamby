@@ -42,6 +42,9 @@ args = {
 
 epsilons = [0.1, 1.0, 5.0, 10.0, 50.0][::-1]
 deltas = [10 ** (-i) for i in range(1, 5)]
+# Experimental reference points only. The labels are targets handed to the
+# Opacus RDP accountant for the configured training horizon; they are not a
+# production privacy guarantee, and repeated independent runs compose.
 START_SEED = 42
 seeds = np.arange(START_SEED, START_SEED + n_repetitions).tolist()
 

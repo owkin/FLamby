@@ -3,7 +3,7 @@ from typing import List
 import torch
 
 from flamby.strategies import FedAvg
-from flamby.strategies.utils import _Model
+from flamby.strategies.utils import _Model, reject_dp
 
 
 class FedProx(FedAvg):
@@ -87,6 +87,7 @@ class FedProx(FedAvg):
         logdir: str = "./runs",
     ):
         """Cf class docstring"""
+        reject_dp("FedProx", dp_target_epsilon, dp_target_delta, dp_max_grad_norm)
         super().__init__(
             training_dataloaders,
             model,

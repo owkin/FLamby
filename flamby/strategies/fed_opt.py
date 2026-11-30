@@ -99,12 +99,6 @@ class FedOpt:
             optimizer_class == torch.optim.SGD
         ), "Only SGD for client optimizer with FedOpt"
 
-        self.training_dataloaders_with_memory = [
-            DataLoaderWithMemory(e) for e in training_dataloaders
-        ]
-        self.training_sizes = [len(e) for e in self.training_dataloaders_with_memory]
-        self.total_number_of_samples = sum(self.training_sizes)
-
         self.dp_target_epsilon = dp_target_epsilon
         self.dp_target_delta = dp_target_delta
         self.dp_max_grad_norm = dp_max_grad_norm
@@ -115,6 +109,9 @@ class FedOpt:
         self.log_basename = log_basename
         self.logdir = logdir
 
+        # Models are built first: under DP each one replaces its dataloader with
+        # the Poisson-sampling loader returned by Opacus, which must then be the
+        # one the strategy actually iterates.
         self.models_list = [
             _Model(
                 model=model,
@@ -126,6 +123,7 @@ class FedOpt:
                 dp_max_grad_norm=self.dp_max_grad_norm,
                 loss=loss,
                 nrounds=nrounds,
+                num_updates=num_updates,
                 log=self.log,
                 client_id=i,
                 log_period=self.log_period,
@@ -135,6 +133,11 @@ class FedOpt:
             )
             for i, _train_dl in enumerate(training_dataloaders)
         ]
+        self.training_dataloaders_with_memory = [
+            DataLoaderWithMemory(m._train_dl) for m in self.models_list
+        ]
+        self.training_sizes = [len(e) for e in self.training_dataloaders_with_memory]
+        self.total_number_of_samples = sum(self.training_sizes)
         self.nrounds = nrounds
         self.num_updates = num_updates
 
