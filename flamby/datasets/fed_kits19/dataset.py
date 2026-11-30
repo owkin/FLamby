@@ -17,6 +17,7 @@
 # See flamby/datasets/fed_kits19/dataset_creation_scripts/LICENSE/README.md for more
 # information
 
+import hashlib
 import os
 import sys
 from collections import OrderedDict
@@ -157,8 +158,15 @@ class Kits19Raw(Dataset):
             case_all_data = np.load(self.images_path[idx]["data_file"])["data"]
 
         properties = self.images_path[idx]["properties"]
+        if self.train_test == "test":
+            # Test patches are fixed per case: they only depend on the case file
+            # name, not on the evaluation order or on the global numpy RNG.
+            rng, force_fg = self._test_patch_sampler(idx)
+            item = self.oversample_foreground_class(
+                case_all_data, force_fg, properties, rng=rng
+            )
         # randomly oversample the foreground classes
-        if self.oversample_next_sample == 1:
+        elif self.oversample_next_sample == 1:
             self.oversample_next_sample = 0
             item = self.oversample_foreground_class(case_all_data, True, properties)
         else:
@@ -173,7 +181,35 @@ class Kits19Raw(Dataset):
 
         return np.squeeze(item["data"], axis=1), np.squeeze(item["target"], axis=1)
 
-    def oversample_foreground_class(self, case_all_data, force_fg, properties):
+    def _test_patch_sampler(self, idx):
+        """Return the case-local RNG and foreground flag of a test case.
+
+        Both are derived from the case file name rather than the index, so a case
+        always yields the same patch and never touches the global numpy RNG.
+        """
+        case_name = Path(self.images_path[idx]["data_file"]).stem
+        digest = hashlib.sha256(case_name.encode("utf-8")).digest()
+        seed = int.from_bytes(digest[:4], "little")
+        force_fg = digest[4] % 2 == 1
+        return np.random.RandomState(seed), force_fg
+
+    def oversample_foreground_class(self, case_all_data, force_fg, properties, rng=None):
+        """Crop a patch, optionally centered on a foreground voxel.
+
+        Parameters
+        ----------
+        case_all_data : np.ndarray
+            The whole case, with the segmentation as the last channel.
+        force_fg : bool
+            Whether the patch must contain a foreground voxel.
+        properties : dict
+            Case properties, including ``class_locations``.
+        rng : np.random.RandomState, optional
+            Random state used to sample the patch. Defaults to the global numpy
+            random state, which keeps the training behaviour stochastic.
+        """
+        if rng is None:
+            rng = np.random
         # taken from nnunet
         data_shape = (1, 1, *self.patch_size)
         seg_shape = (1, 1, *self.patch_size)
@@ -202,9 +238,9 @@ class Kits19Raw(Dataset):
         # Else we need to make sure we get
         # at least one of the foreground classes in the patch
         if not force_fg:
-            bbox_x_lb = np.random.randint(lb_x, ub_x + 1)
-            bbox_y_lb = np.random.randint(lb_y, ub_y + 1)
-            bbox_z_lb = np.random.randint(lb_z, ub_z + 1)
+            bbox_x_lb = rng.randint(lb_x, ub_x + 1)
+            bbox_y_lb = rng.randint(lb_y, ub_y + 1)
+            bbox_z_lb = rng.randint(lb_z, ub_z + 1)
         else:
             # these values should have been precomputed
             if "class_locations" not in properties.keys():
@@ -231,13 +267,13 @@ class Kits19Raw(Dataset):
                 voxels_of_that_class = None
                 print("case does not contain any foreground classes")
             else:
-                selected_class = np.random.choice(foreground_classes)
+                selected_class = rng.choice(foreground_classes)
 
                 voxels_of_that_class = properties["class_locations"][selected_class]
 
             if voxels_of_that_class is not None:
                 selected_voxel = voxels_of_that_class[
-                    np.random.choice(len(voxels_of_that_class))
+                    rng.choice(len(voxels_of_that_class))
                 ]
                 # selected voxel is center voxel. Subtract half the patch size to get
                 # lower bbox voxel.
@@ -248,9 +284,9 @@ class Kits19Raw(Dataset):
             else:
                 # If the image does not contain any foreground classes, we fall back to
                 # random cropping
-                bbox_x_lb = np.random.randint(lb_x, ub_x + 1)
-                bbox_y_lb = np.random.randint(lb_y, ub_y + 1)
-                bbox_z_lb = np.random.randint(lb_z, ub_z + 1)
+                bbox_x_lb = rng.randint(lb_x, ub_x + 1)
+                bbox_y_lb = rng.randint(lb_y, ub_y + 1)
+                bbox_z_lb = rng.randint(lb_z, ub_z + 1)
 
         bbox_x_ub = bbox_x_lb + self.patch_size[0]
         bbox_y_ub = bbox_y_lb + self.patch_size[1]

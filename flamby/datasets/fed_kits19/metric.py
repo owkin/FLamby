@@ -28,15 +28,58 @@ def Dice_coef(output, target, eps=1e-5):  # dice score used for evaluation
 
 
 def metric(predictions, gt):
+    """Compute the mean per-case Dice score of a batch.
+
+    Each case is scored independently, then the case scores are averaged, so the
+    result does not depend on how cases are grouped into batches. The Dice score
+    of a case is the average of the tumor+kidney Dice (>0) and the tumor Dice
+    (==2). Predictions are expected to be batched label maps of shape
+    (B, D, H, W); the ground truth may keep a singleton channel, (B, 1, D, H, W).
+
+    Parameters
+    ----------
+    predictions : torch.Tensor
+        Label maps with shape (B, D, H, W).
+    gt : torch.Tensor
+        Ground truth with shape (B, D, H, W) or (B, 1, D, H, W).
+
+    Returns
+    -------
+    torch.Tensor
+        Scalar tensor with the mean per-case Dice score.
+    """
+    if gt.shape != predictions.shape:
+        is_singleton_channel = (
+            gt.ndim == predictions.ndim + 1
+            and gt.shape[0] == predictions.shape[0]
+            and gt.shape[1] == 1
+            and gt.shape[2:] == predictions.shape[1:]
+        )
+        if not is_singleton_channel:
+            raise ValueError(
+                "predictions and gt must have the same shape, optionally with a "
+                f"singleton gt channel, got {tuple(predictions.shape)} and "
+                f"{tuple(gt.shape)}."
+            )
+        gt = gt.squeeze(1)
+
     gt = gt.float()
     predictions = predictions.float()
-    # Compute tumor+kidney Dice >0 (1+2)
-    tk_pd = torch.gt(predictions, 0)
-    tk_gt = torch.gt(gt, 0)
-    tk_dice, denom, num = Dice_coef(tk_pd.float(), tk_gt.float())  # Composite
-    tu_dice, denom, num = Dice_coef((predictions == 2).float(), (gt == 2).float())
 
-    return (tk_dice + tu_dice) / 2
+    case_dices = []
+    for case in range(predictions.shape[0]):
+        case_predictions = predictions[case]
+        case_gt = gt[case]
+        # Compute tumor+kidney Dice >0 (1+2)
+        tk_dice, denom, num = Dice_coef(
+            torch.gt(case_predictions, 0).float(), torch.gt(case_gt, 0).float()
+        )
+        tu_dice, denom, num = Dice_coef(
+            (case_predictions == 2).float(), (case_gt == 2).float()
+        )
+        case_dices.append((tk_dice + tu_dice) / 2)
+
+    return torch.stack(case_dices).mean()
 
 
 def evaluate_dice_on_tests(model, test_dataloaders, metric, use_gpu=True):
@@ -68,7 +111,8 @@ def evaluate_dice_on_tests(model, test_dataloaders, metric, use_gpu=True):
     model.eval()
     with torch.inference_mode():
         for i in tqdm(range(len(test_dataloaders))):
-            dice_list = []
+            dice_sum = 0.0
+            n_cases = 0
             test_dataloader_iterator = iter(test_dataloaders[i])
             for (X, y) in test_dataloader_iterator:
                 if torch.cuda.is_available() and use_gpu:
@@ -79,6 +123,11 @@ def evaluate_dice_on_tests(model, test_dataloaders, metric, use_gpu=True):
                 preds = preds_softmax.argmax(1)
                 y = y.detach().cpu()
                 dice_score = metric(preds, y)
-                dice_list.append(dice_score)
-            results_dict[f"client_test_{i}"] = np.mean(dice_list)
+                # metric averages the cases of the batch, weight it back by the
+                # number of cases so that the result is a per-case mean.
+                dice_sum += float(dice_score) * preds.shape[0]
+                n_cases += preds.shape[0]
+            results_dict[f"client_test_{i}"] = np.float32(
+                dice_sum / n_cases if n_cases else np.nan
+            )
     return results_dict
