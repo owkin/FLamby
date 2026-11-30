@@ -1,5 +1,6 @@
 import argparse
 import copy
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -431,7 +432,29 @@ def main(args_cli):
                     print("FL strategy", sname, " num_updates ", num_updates)
                     set_seed(args_cli.seed)
 
-                    m = s.run()[0]
+                    models = s.run()
+                    m = models[0]
+
+                    # Parameter-only aggregation (Cyclic excepted): BN buffers
+                    # stay local, so evaluate each client with its own model.
+                    if sname == "Cyclic":
+                        local_models = None
+                    else:
+                        local_models = models
+                        has_batch_norm = any(
+                            isinstance(module, torch.nn.modules.batchnorm._BatchNorm)
+                            for module in m.modules()
+                        )
+                        if sname == "FedAvgFineTuning" or has_batch_norm:
+                            warnings.warn(
+                                f"{sname}: per-client tests are paired with each"
+                                " client's own model, but the pooled test set is"
+                                " evaluated with client 0's model. This pooled"
+                                " score is not a personalized pooled score: it"
+                                " depends on the choice of client 0 and on that"
+                                " client's local state.",
+                                RuntimeWarning,
+                            )
 
                     (
                         perf_dict,
@@ -441,7 +464,12 @@ def main(args_cli):
                         _,
                         _,
                     ) = evaluate_model_on_local_and_pooled_tests(
-                        m, test_dls, test_pooled, metric, evaluate_func
+                        m,
+                        test_dls,
+                        test_pooled,
+                        metric,
+                        evaluate_func,
+                        local_models=local_models,
                     )
 
                     df = fill_df_with_xp_results(

@@ -10,6 +10,10 @@ from flamby.strategies.utils import DataLoaderWithMemory, _Model
 class FedOpt:
     """FedOpt Strategy class
 
+    Only ``model.parameters()`` are aggregated and exchanged: buffers such as
+    BatchNorm running statistics stay local to each client. See
+    docs/strategies.rst for the evaluation implications.
+
     References
     ----------
     https://arxiv.org/abs/2003.00295
