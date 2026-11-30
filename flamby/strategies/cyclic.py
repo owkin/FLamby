@@ -5,7 +5,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
-from flamby.strategies.utils import DataLoaderWithMemory, _Model
+from flamby.strategies.utils import DataLoaderWithMemory, _Model, reject_dp
 
 
 class Cyclic:
@@ -99,6 +99,8 @@ class Cyclic:
         logdir: str = "./runs",
     ):
         """Cf class docstring"""
+
+        reject_dp("Cyclic", dp_target_epsilon, dp_target_delta, dp_max_grad_norm)
 
         self.training_dataloaders_with_memory = [
             DataLoaderWithMemory(e) for e in training_dataloaders
