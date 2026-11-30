@@ -14,6 +14,14 @@ class Cyclic:
     Under  the  cyclical weight transfer training strategy,
     the model is transferred, in a cyclic manner, to each client more than once.
 
+    At every round the client selected for that round receives the full state
+    (parameters and buffers, e.g. batch-norm running statistics) of the model
+    trained by the previously selected client, then trains it locally.
+    Optimizers and dataloaders stay client-local: their state (momentum,
+    schedules, iterator position) is never transferred. ``run()`` returns one
+    model per client in the original client order, each carrying the final
+    transferred state.
+
     References
     ----------
     https://pubmed.ncbi.nlm.nih.gov/29617797/
@@ -37,7 +45,7 @@ class Cyclic:
          The learning rate to be given to the optimizer_class.
 
     num_updates: int
-         The number of epochs to do on each client at each round.
+         The number of batches to do on each client at each round.
 
     nrounds: int
           The number of communication rounds to do.
@@ -62,7 +70,8 @@ class Cyclic:
     bits_counting_function: callable, optional
          A function making sure exchanges respect the rules, this function
          can be obtained by decorating check_exchange_compliance in
-         flamby.utils. Should have the signature List[Tensor] -> int
+         flamby.strategies.utils. Should have the signature
+         List[np.ndarray] -> int
 
     deterministic_cycle: bool, optional
          if True, we cycle through clients in their original order,
@@ -149,6 +158,8 @@ class Cyclic:
 
         self._clients = self._shuffle_clients()
         self._current_idx = -1
+        # Model produced by the last round, if any: it seeds the next client.
+        self._last_trained_model = None
 
     def _shuffle_clients(self):
         if self.deterministic_cycle:
@@ -168,6 +179,15 @@ class Cyclic:
 
         current_model = self.models_list[self._clients[self._current_idx]]
 
+        if self._last_trained_model is not None:
+            # Weight transfer: copy the full state (parameters and buffers)
+            # into this client's own model in place, so that the optimizer
+            # instantiated for this client keeps its parameter bindings while
+            # its state (momentum, ...) stays client-local.
+            current_model.model.load_state_dict(
+                self._last_trained_model.model.state_dict()
+            )
+
         current_model._local_train(
             dataloader_with_memory=self.training_dataloaders_with_memory[
                 self._clients[self._current_idx]
@@ -175,13 +195,31 @@ class Cyclic:
             num_updates=self.num_updates,
         )
 
-        updates = [current_model._get_current_params()]
+        self._last_trained_model = current_model
 
         if self.bits_counting_function is not None:
+            # Report the full state actually transferred (flat list, as
+            # check_exchange_compliance in flamby.strategies.utils expects).
+            with torch.no_grad():
+                updates = [
+                    tensor.detach().cpu().clone().numpy()
+                    for tensor in current_model.model.state_dict().values()
+                ]
             self.bits_counting_function(updates)
 
     def run(self) -> List[torch.nn.Module]:
+        """Train and return one model per client, in the original client order.
+
+        The final state is synchronized into every client model, so ``[0]`` is
+        the latest model regardless of which client trained last. With
+        ``nrounds == 0`` the clients' initial models are returned.
+        """
         for _ in tqdm(range(self.nrounds)):
             self.perform_round()
+
+        if self._last_trained_model is not None:
+            final_state = self._last_trained_model.model.state_dict()
+            for m in self.models_list:
+                m.model.load_state_dict(final_state)
 
         return [m.model for m in self.models_list]
