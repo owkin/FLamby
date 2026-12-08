@@ -221,3 +221,41 @@ to the network during training. At test time, however, the whole image
 is processed. The current implementation assumes access to a GPU able to
 process 2 (128 x 128 x 128) patches at a time. The code was tested on a
 Titan X (Pascal) GPU.
+
+Evaluation
+----------
+
+The LIDC-IDRI package exposes two evaluation helpers:
+
+- ``metric(y_true, y_pred)`` computes the soft Dice coefficient for each
+  sample and returns the mean across the batch. The intersection and
+  denominator are summed over all non-batch dimensions. If both masks are
+  empty for a sample, its Dice score is set to 1. Use this function when
+  evaluating already-computed NumPy arrays.
+- ``evaluate_dice_on_tests_by_chunks`` runs a trained model on each test
+  dataloader. It accepts ``model``, ``test_dataloaders``, ``use_gpu``
+  (default ``True``), and ``nchunks`` (default ``4``). Each batch is split
+  into ``nchunks`` before inference to reduce memory use. The function
+  returns a dictionary with one mean Dice score per dataloader
+  (``client_test_0``, ``client_test_1``, etc.).
+
+The chunked evaluator assumes that each batch contains patches from a
+single scan. The provided benchmark therefore uses a test batch size of
+1 and sets ``nchunks=9``. Keep the batch size at 1 when adapting that
+benchmark; combining patches from different scans in one batch would
+change the per-scan Dice calculation.
+
+For example, to evaluate a model on a list of client test dataloaders:
+
+.. code:: python
+
+    from flamby.datasets.fed_lidc_idri import evaluate_dice_on_tests_by_chunks
+
+    scores = evaluate_dice_on_tests_by_chunks(
+        model, test_dataloaders, use_gpu=True, nchunks=4
+    )
+
+Each returned value is a Dice score, not a loss. The pooled benchmark
+collects these test scores across its configured seeds and reports the
+mean Dice (mDICE) and standard deviation.
+

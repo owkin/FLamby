@@ -210,6 +210,41 @@ argument can be skipped and the following command can be used,
 Note that estimated memory requirement for this training is around 14.5
 GB.
 
+
+Evaluation
+----------
+
+KiTS19 uses Dice scores to evaluate segmentation quality. The evaluation
+functions are available from ``flamby.datasets.fed_kits19``:
+
+- ``softmax_helper(logits)`` applies softmax over the class dimension
+  (dimension 1). The evaluator then takes ``argmax`` over that dimension
+  to obtain the predicted class labels.
+- ``metric(predictions, gt)`` expects predicted class labels first and
+  ground-truth labels second. It computes one Dice score over all
+  foreground labels (kidney and tumor, labels greater than 0) and a second
+  Dice score over tumor voxels only (label 2). The returned metric is the
+  arithmetic mean of these two scores.
+- ``evaluate_dice_on_tests`` evaluates the model on each supplied test
+  dataloader. It accepts ``model``, ``test_dataloaders``, ``metric``, and
+  ``use_gpu`` (default ``True``), and returns a dictionary containing the
+  mean score for each dataloader (``client_test_0``, ``client_test_1``,
+  etc.).
+
+For example, to evaluate a model on a list of client test dataloaders:
+
+.. code:: python
+
+    from flamby.datasets.fed_kits19 import evaluate_dice_on_tests, metric
+
+    scores = evaluate_dice_on_tests(
+        model, test_dataloaders, metric, use_gpu=True
+    )
+
+The returned values are Dice scores for segmentation, not classification
+accuracy. The pooled benchmark uses the same ``metric`` function when
+selecting the best model during training and when reporting its test score.
+
 Citation:
 ---------
 
